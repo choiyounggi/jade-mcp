@@ -156,7 +156,7 @@ async function run(): Promise<void> {
   let session = stored;
   const client = await loadSlackClient(SLACK_CLIENT_PATH);
   const state = await loadState(STATE_PATH);
-  // 이름 꼬리표는 부가 기능이다 — 실패해도 명령 처리는 계속한다. 한 시간마다, 그리고 날짜가 바뀌면 바로 맞춘다.
+  // 이름 앞머리는 부가 기능이다 — 실패해도 명령 처리는 계속한다. 한 시간마다, 그리고 날짜가 바뀌면 바로 맞춘다.
   let tagDueAt = 0;
   let tagDay = "";
   const reflectNameTag = async () => {
@@ -170,13 +170,13 @@ async function run(): Promise<void> {
         now: () => new Date(),
         fetchCalendar: (month) => jade((c) => fetchCalendar(c, month)),
       });
-      if (changed !== undefined) log(`이름 꼬리표 ${changed || "해제"}`);
+      if (changed !== undefined) log(`이름 앞머리 ${changed || "해제"}`);
     } catch (e) {
       if (cannotEditName(e)) {
         tagDueAt = Number.POSITIVE_INFINITY;
         tagDay = "꺼짐";
-        log(`이름 꼬리표 꺼짐 (${(e as SlackApiError).code}) — 프로필 권한이 없는 토큰이면 jade-mcp slack auth 로 다시 로그인합니다`);
-      } else log(`이름 꼬리표 실패 ${e instanceof Error ? e.name : "unknown"}`);
+        log(`이름 앞머리 꺼짐 (${(e as SlackApiError).code}) — 프로필 권한이 없는 토큰이면 jade-mcp slack auth 로 다시 로그인합니다`);
+      } else log(`이름 앞머리 실패 ${e instanceof Error ? e.name : "unknown"}`);
     }
   };
   try {
@@ -239,7 +239,7 @@ async function status(): Promise<void> {
 async function revoke(): Promise<void> {
   const token = (await readSlackSession())?.accessToken;
   if (!token) return;
-  // 이름에 붙여 둔 꼬리표가 남아 있으면 뗀다. 실패해도 해제는 계속한다.
+  // 이름에 붙여 둔 앞머리가 남아 있으면 뗀다. 실패해도 해제는 계속한다.
   const api = createSlackApi(token);
   await api
     .getNames()

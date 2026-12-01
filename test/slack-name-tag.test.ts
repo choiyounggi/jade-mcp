@@ -6,40 +6,34 @@ import { cannotEditName, dayTag, desiredDisplayName, stripTag, syncNameTag } fro
 const day = (workType = "선택근무제(IT)", remarks: string[] = [], ymd = "20261201"): CalendarEntry => ({ ymd, workType, workTime: "", remarks });
 
 describe("dayTag", () => {
-  it("재택·연차·그 밖의 종일 휴가·반차를 구분한다", () => {
+  it("재택인 날에만 붙인다 — 반차가 겹쳐도 재택이다", () => {
     expect(dayTag(day("재택근무제"))).toBe("재택");
-    expect(dayTag(day(undefined, ["연차휴가(8h)"]))).toBe("연차");
-    expect(dayTag(day(undefined, ["경조휴가(8h)"]))).toBe("휴가");
-    expect(dayTag(day(undefined, ["연차휴가(4h)"]))).toBe("반차");
-    expect(dayTag(day(undefined, ["생일반차(오후)(4h)"]))).toBe("오후 반차");
-    expect(dayTag(day(undefined, ["연차휴가(오전)(4h)"]))).toBe("오전 반차");
+    expect(dayTag(day("재택근무제", ["연차휴가(4h)"]))).toBe("재택");
+    expect(dayTag(day("재택근무제", ["외근(4h)"]))).toBe("재택");
   });
 
-  it("재택인 날의 반차는 함께, 종일 휴가는 휴가만 붙인다", () => {
-    expect(dayTag(day("재택근무제", ["연차휴가(4h)"]))).toBe("재택·반차");
-    expect(dayTag(day("재택근무제", ["연차휴가(8h)"]))).toBe("연차");
-  });
-
-  it("사무실 출근일·출장·외근·교육·시간 단위 휴가는 붙이지 않는다", () => {
-    expect(dayTag(day())).toBeUndefined();
-    expect(dayTag(day(undefined, ["외근(4h)"]))).toBeUndefined();
-    expect(dayTag(day(undefined, ["교육(8h)"]))).toBeUndefined();
-    expect(dayTag(day(undefined, ["연차휴가(2h)"]))).toBeUndefined();
+  it("재택일이라도 종일 휴가·출장이면 붙이지 않는다", () => {
+    expect(dayTag(day("재택근무제", ["연차휴가(8h)"]))).toBeUndefined();
     expect(dayTag(day("재택근무제", ["출장(8h)"]))).toBeUndefined();
+  });
+
+  it("사무실 출근일과 휴가·반차·출장만 있는 날은 붙이지 않는다", () => {
+    expect(dayTag(day())).toBeUndefined();
+    expect(dayTag(day(undefined, ["연차휴가(8h)"]))).toBeUndefined();
+    expect(dayTag(day(undefined, ["연차휴가(4h)"]))).toBeUndefined();
+    expect(dayTag(day(undefined, ["교육(8h)"]))).toBeUndefined();
     expect(dayTag(undefined)).toBeUndefined();
   });
 });
 
 describe("stripTag", () => {
-  it("이 기능이 붙이는 꼬리표만 뗀다", () => {
-    for (const tag of ["재택", "연차", "휴가", "반차", "오전 반차", "오후 반차", "재택·반차", "재택·오후 반차"]) {
-      expect(stripTag(`[${tag}] 김민정`), tag).toBe("김민정");
-    }
+  it("이 기능이 붙이는 앞머리만 뗀다", () => {
+    expect(stripTag("[재택] 김민정")).toBe("김민정");
     expect(stripTag("[재택]김민정")).toBe("김민정");
   });
 
   it("사용자가 붙인 다른 대괄호와 이름 중간의 글자는 그대로 둔다", () => {
-    for (const name of ["김민정", "[팀장] 김민정", "[회의중] 김민정", "김민정 [재택]", "[재택중] 김민정", ""]) {
+    for (const name of ["김민정", "[팀장] 김민정", "[연차] 김민정", "김민정 [재택]", "[재택중] 김민정", ""]) {
       expect(stripTag(name), name).toBe(name);
     }
   });
@@ -48,9 +42,9 @@ describe("stripTag", () => {
 describe("desiredDisplayName", () => {
   const names = (displayName: string, realName = "김민정") => ({ displayName, realName });
 
-  it("표시 이름 앞에 꼬리표를 붙인다", () => {
+  it("표시 이름 앞에 앞머리를 붙인다", () => {
     expect(desiredDisplayName(names("민정"), "재택")).toBe("[재택] 민정");
-    expect(desiredDisplayName(names("[팀장] 민정"), "연차")).toBe("[연차] [팀장] 민정");
+    expect(desiredDisplayName(names("[팀장] 민정"), "재택")).toBe("[재택] [팀장] 민정");
   });
 
   it("표시 이름을 비워 둔 사람은 실명에 붙이고, 뗄 때 다시 비운다", () => {
@@ -58,9 +52,9 @@ describe("desiredDisplayName", () => {
     expect(desiredDisplayName(names("[재택] 김민정"), undefined)).toBe("");
   });
 
-  it("근태가 바뀌면 꼬리표를 바꾸고, 없어지면 원래 이름으로 돌린다", () => {
-    expect(desiredDisplayName(names("[재택] 민정"), "연차")).toBe("[연차] 민정");
-    expect(desiredDisplayName(names("[연차] 민정"), undefined)).toBe("민정");
+  it("재택이 끝나면 원래 이름으로 돌린다", () => {
+    expect(desiredDisplayName(names("[재택] 민정"), undefined)).toBe("민정");
+    expect(desiredDisplayName(names("[재택] [팀장] 민정"), undefined)).toBe("[팀장] 민정");
   });
 
   it("이미 맞으면 바꾸지 않는다", () => {
@@ -103,13 +97,13 @@ describe("syncNameTag", () => {
     };
   }
 
-  it("오늘(KST) 칸만 보고 이름에 꼬리표를 붙인다", async () => {
-    const h = harness([day("재택근무제", [], "20261130"), day(undefined, ["연차휴가(8h)"], "20261201"), day("재택근무제", [], "20261202")], "민정");
-    expect(await syncNameTag(h.deps)).toBe("연차");
-    expect(h.calls).toEqual(["calendar 202612", 'set "[연차] 민정"']);
+  it("오늘(KST) 칸만 보고 이름에 앞머리를 붙인다", async () => {
+    const h = harness([day(undefined, [], "20261130"), day("재택근무제", [], "20261201"), day(undefined, [], "20261202")], "민정");
+    expect(await syncNameTag(h.deps)).toBe("재택");
+    expect(h.calls).toEqual(["calendar 202612", 'set "[재택] 민정"']);
   });
 
-  it("어제 붙인 꼬리표는 오늘 근태가 없으면 뗀다", async () => {
+  it("어제 붙인 앞머리는 오늘 근태가 없으면 뗀다", async () => {
     const h = harness([day()], "[재택] 민정");
     expect(await syncNameTag(h.deps)).toBe("");
     expect(h.calls.at(-1)).toBe('set "민정"');
