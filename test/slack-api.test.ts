@@ -84,6 +84,18 @@ describe("createSlackApi", () => {
     await expect(createSlackApi(TOKEN, remove.fetchImpl).removeReaction("D1", "2.0", "x")).resolves.toBeUndefined();
   });
 
+  it("표시 이름과 실명을 읽고, 표시 이름만 고친다", async () => {
+    const get = fakeFetch(() => json({ ok: true, profile: { display_name: "민정", real_name: "김민정", status_text: "x" } }));
+    expect(await createSlackApi(TOKEN, get.fetchImpl).getNames()).toEqual({ displayName: "민정", realName: "김민정" });
+    const blank = fakeFetch(() => json({ ok: true, profile: { real_name: "김민정" } }));
+    expect(await createSlackApi(TOKEN, blank.fetchImpl).getNames()).toEqual({ displayName: "", realName: "김민정" });
+
+    const set = fakeFetch(() => json({ ok: true }));
+    await createSlackApi(TOKEN, set.fetchImpl).setDisplayName("[재택] 김민정");
+    expect(set.sent[0]?.url).toBe("https://slack.com/api/users.profile.set");
+    expect(JSON.parse(set.sent[0]?.params.profile ?? "")).toEqual({ display_name: "[재택] 김민정" });
+  });
+
   it("Slack 오류 코드를 SlackApiError 로 던지고 메시지에 토큰을 싣지 않는다", async () => {
     const { fetchImpl } = fakeFetch(() => json({ ok: false, error: "invalid_auth" }));
     const error = await createSlackApi(TOKEN, fetchImpl).history("D1", "0", 20).catch((e: unknown) => e);

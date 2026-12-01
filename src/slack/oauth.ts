@@ -5,7 +5,7 @@ import { createServer, type Server } from "node:http";
 
 // Slack 로그인(PKCE). client_secret 없이 사용자 토큰만 받는다.
 
-export const USER_SCOPES = ["im:history", "im:read", "chat:write", "reactions:write"];
+export const USER_SCOPES = ["im:history", "im:read", "chat:write", "reactions:write", "users.profile:read", "users.profile:write"];
 const AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize";
 const TOKEN_URL = "https://slack.com/api/oauth.v2.access";
 const AUTH_TIMEOUT_MS = 5 * 60_000;

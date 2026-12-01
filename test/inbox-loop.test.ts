@@ -52,6 +52,10 @@ function harness(opts: { messages?: InboxMessage[]; state?: InboxState; reacted?
     async removeReaction(_channel, ts, name) {
       calls.push(`react- ${ts} ${name}`);
     },
+    async getNames() {
+      return { displayName: "", realName: "" };
+    },
+    async setDisplayName() {},
   };
   const deps: PollDeps = {
     api,

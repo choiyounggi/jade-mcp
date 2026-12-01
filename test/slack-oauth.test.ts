@@ -11,14 +11,14 @@ describe("buildAuthorizeUrl", () => {
     expect(`${url.origin}${url.pathname}`).toBe("https://slack.com/oauth/v2/authorize");
     expect(Object.fromEntries(url.searchParams)).toEqual({
       client_id: "123.456",
-      user_scope: "im:history,im:read,chat:write,reactions:write",
+      user_scope: "im:history,im:read,chat:write,reactions:write,users.profile:read,users.profile:write",
       redirect_uri: "http://localhost:53682/callback",
       code_challenge: "CHALLENGE",
       code_challenge_method: "S256",
       state: "STATE",
     });
     expect(url.searchParams.has("scope")).toBe(false);
-    expect(USER_SCOPES).toHaveLength(4);
+    expect(USER_SCOPES).toHaveLength(6);
   });
 });
 

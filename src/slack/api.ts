@@ -26,6 +26,9 @@ export interface SlackApi {
   addReaction(channel: string, ts: string, name: string): Promise<"added" | "already">;
   /** 리액션이 없어도 실패로 보지 않는다. */
   removeReaction(channel: string, ts: string, name: string): Promise<void>;
+  /** 본인 프로필의 표시 이름과 실명. 표시 이름을 비워 뒀으면 빈 문자열 */
+  getNames(): Promise<{ displayName: string; realName: string }>;
+  setDisplayName(name: string): Promise<void>;
 }
 
 type Body = Record<string, unknown>;
@@ -100,6 +103,13 @@ export function createSlackApi(token: string, fetchImpl: typeof fetch = fetch): 
     },
     async removeReaction(channel, ts, name) {
       await call("reactions.remove", { channel, timestamp: ts, name }, ["no_reaction"]);
+    },
+    async getNames() {
+      const profile = ((await call("users.profile.get", {})).profile ?? {}) as Body;
+      return { displayName: str(profile.display_name) ?? "", realName: str(profile.real_name) ?? "" };
+    },
+    async setDisplayName(name) {
+      await call("users.profile.set", { profile: JSON.stringify({ display_name: name }) });
     },
   };
 }

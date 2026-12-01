@@ -7,12 +7,15 @@ import { CONFIG_PATH, keychainItemState, loadConfig, readKeychainPassword } from
 import { runDoctor } from "../doctor.js";
 import { fetchMainInfo, toTodayStatus } from "../features.js";
 import { commitPunch, preparePunch } from "../punch.js";
+import { fetchCalendar } from "../schedule.js";
 import { canRetryPassword } from "../setup.js";
 import { launcherCommand, repoLauncherPath, writeLauncher } from "../gcal/env.js";
+import { kstParts } from "../gcal/plan.js";
 import { createRuntime } from "../runtime.js";
-import { createSlackApi } from "../slack/api.js";
+import { createSlackApi, type SlackApiError } from "../slack/api.js";
 import { authorize, loadSlackClient, refreshToken } from "../slack/oauth.js";
 import { freshSession, toSession } from "../slack/session.js";
+import { cannotEditName, stripTag, syncNameTag } from "../slack/name-tag.js";
 import { deleteSlackSession, hasSlackSession, readSlackSession, saveSlackSession, SLACK_KEYCHAIN_SERVICE } from "../slack/token-store.js";
 import { dispatch } from "./dispatch.js";
 import { INBOX_PLIST_PATH, inboxAgentState, installInboxAgent, uninstallInboxAgent } from "./launchd.js";
@@ -27,6 +30,7 @@ const SETTINGS_PATH = join(DIR, "inbox.json");
 const STATE_PATH = join(DIR, "inbox-state.json");
 const LOCK_PATH = join(DIR, "inbox.lock");
 const LOG_DIR = join(homedir(), "Library", "Logs", "jade-mcp");
+const NAME_TAG_INTERVAL_MS = 60 * 60_000;
 
 const SLACK_USAGE = `사용법: jade-mcp slack <명령>
   auth [--client <JSON 경로>]   Slack 로그인 (앱 설정 JSON 을 주면 설정 폴더로 복사한다)
@@ -152,6 +156,29 @@ async function run(): Promise<void> {
   let session = stored;
   const client = await loadSlackClient(SLACK_CLIENT_PATH);
   const state = await loadState(STATE_PATH);
+  // 이름 꼬리표는 부가 기능이다 — 실패해도 명령 처리는 계속한다. 한 시간마다, 그리고 날짜가 바뀌면 바로 맞춘다.
+  let tagDueAt = 0;
+  let tagDay = "";
+  const reflectNameTag = async () => {
+    const today = kstParts(new Date()).ymd;
+    if (tagDay === "꺼짐" || (Date.now() < tagDueAt && today === tagDay)) return;
+    tagDueAt = Date.now() + NAME_TAG_INTERVAL_MS;
+    tagDay = today;
+    try {
+      const changed = await syncNameTag({
+        api: createSlackApi(session.accessToken),
+        now: () => new Date(),
+        fetchCalendar: (month) => jade((c) => fetchCalendar(c, month)),
+      });
+      if (changed !== undefined) log(`이름 꼬리표 ${changed || "해제"}`);
+    } catch (e) {
+      if (cannotEditName(e)) {
+        tagDueAt = Number.POSITIVE_INFINITY;
+        tagDay = "꺼짐";
+        log(`이름 꼬리표 꺼짐 (${(e as SlackApiError).code}) — 프로필 권한이 없는 토큰이면 jade-mcp slack auth 로 다시 로그인합니다`);
+      } else log(`이름 꼬리표 실패 ${e instanceof Error ? e.name : "unknown"}`);
+    }
+  };
   try {
     log(`시작 ${settings.selfDm}`);
     // 정리에 실패해도 데몬은 뜬다 — 토큰 문제라면 첫 폴링이 같은 오류로 멈춘다.
@@ -175,6 +202,7 @@ async function run(): Promise<void> {
           save: (s) => saveState(STATE_PATH, s),
           log,
         });
+        await reflectNameTag();
       },
     });
     if (stopped) {
@@ -211,6 +239,12 @@ async function status(): Promise<void> {
 async function revoke(): Promise<void> {
   const token = (await readSlackSession())?.accessToken;
   if (!token) return;
+  // 이름에 붙여 둔 꼬리표가 남아 있으면 뗀다. 실패해도 해제는 계속한다.
+  const api = createSlackApi(token);
+  await api
+    .getNames()
+    .then((names) => (stripTag(names.displayName) !== names.displayName ? api.setDisplayName(stripTag(names.displayName)) : undefined))
+    .catch(() => {});
   // 폐기에 실패해도 Keychain 에서는 지운다.
   await fetch("https://slack.com/api/auth.revoke", { method: "POST", headers: { authorization: `Bearer ${token}` } }).catch(() => {});
 }
