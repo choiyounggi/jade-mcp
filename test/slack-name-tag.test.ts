@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CalendarEntry } from "../src/gcal/plan.js";
 import { SlackApiError } from "../src/slack/api.js";
-import { cannotEditName, dayTag, desiredDisplayName, stripTag, syncNameTag } from "../src/slack/name-tag.js";
+import { cannotEditName, dayTag, desiredDisplayName, stripTag, syncNameTag, tagPeriod } from "../src/slack/name-tag.js";
 
 const day = (workType = "선택근무제(IT)", remarks: string[] = [], ymd = "20261201"): CalendarEntry => ({ ymd, workType, workTime: "", remarks });
 
@@ -115,6 +115,27 @@ describe("syncNameTag", () => {
     expect(same.calls).toEqual(["calendar 202612"]);
     const empty = harness([], "민정");
     expect(await syncNameTag(empty.deps)).toBeUndefined();
+  });
+
+  it("저녁 7시부터는 재택일에도 앞머리를 떼고 다시 붙이지 않는다", async () => {
+    const at = (iso: string, displayName: string) => {
+      const h = harness([day("재택근무제")], displayName);
+      return { h, run: () => syncNameTag({ ...h.deps, now: () => new Date(iso) }) };
+    };
+    const before = at("2026-12-01T09:59:00Z", "민정"); // 18:59 KST
+    expect(await before.run()).toBe("재택");
+    const after = at("2026-12-01T10:00:00Z", "[재택] 민정"); // 19:00 KST
+    expect(await after.run()).toBe("");
+    expect(after.h.calls.at(-1)).toBe('set "민정"');
+    const late = at("2026-12-01T13:00:00Z", "민정"); // 22:00 KST
+    expect(await late.run()).toBeUndefined();
+  });
+
+  it("구간 값은 날짜가 바뀌거나 저녁 7시가 되면 달라진다", () => {
+    expect(tagPeriod(new Date("2026-12-01T01:00:00Z"))).toBe("20261201");
+    expect(tagPeriod(new Date("2026-12-01T09:59:00Z"))).toBe("20261201");
+    expect(tagPeriod(new Date("2026-12-01T10:00:00Z"))).toBe("20261201-저녁");
+    expect(tagPeriod(new Date("2026-12-01T15:00:00Z"))).toBe("20261202");
   });
 
   it("Slack 오류는 그대로 던진다", async () => {

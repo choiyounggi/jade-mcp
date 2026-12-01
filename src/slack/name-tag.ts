@@ -9,6 +9,8 @@ const REMOTE_TAG = "재택";
 /** 이 기능이 붙이는 앞머리만 뗀다. 사용자가 직접 붙인 다른 대괄호(「[팀장]」 등)는 이름의 일부로 둔다. */
 const OUR_TAG = /^\[재택\]\s*/;
 const MAX_DISPLAY_NAME = 80;
+/** 이 시각(KST)부터는 재택일에도 앞머리를 뗀다 — 근무가 끝난 저녁과, Mac 을 켜지 않는 다음 날까지 「[재택]」 이 남지 않게 한다. */
+export const TAG_END_HOUR = 19;
 
 /**
  * 하루치 달력 칸에서 이름 앞에 붙일 말을 정한다. 승인된 재택만 달력에 나타나므로 결재 중인 신청은 여기 오지 않는다.
@@ -46,10 +48,16 @@ export interface NameTagDeps {
   fetchCalendar(month: string): Promise<CalendarEntry[]>;
 }
 
+/** 지금 시각을 앞머리가 붙는 구간으로 나눈 값. 이 값이 바뀌면 바로 다시 맞춰야 한다. */
+export function tagPeriod(now: Date): string {
+  const { ymd, hour } = kstParts(now);
+  return `${ymd}${hour >= TAG_END_HOUR ? "-저녁" : ""}`;
+}
+
 /** 오늘(KST) 근태에 맞춰 표시 이름을 한 번 맞춘다. 바꿨으면 붙인 앞머리(뗐으면 빈 문자열)를, 안 바꿨으면 undefined 를 돌려준다. */
 export async function syncNameTag(deps: NameTagDeps): Promise<string | undefined> {
-  const { ymd } = kstParts(deps.now());
-  const tag = dayTag((await deps.fetchCalendar(ymd.slice(0, 6))).find((d) => d.ymd === ymd));
+  const { ymd, hour } = kstParts(deps.now());
+  const tag = hour >= TAG_END_HOUR ? undefined : dayTag((await deps.fetchCalendar(ymd.slice(0, 6))).find((d) => d.ymd === ymd));
   const want = desiredDisplayName(await deps.api.getNames(), tag);
   if (want === undefined) return undefined;
   await deps.api.setDisplayName(want);

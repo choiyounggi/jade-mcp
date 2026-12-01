@@ -10,12 +10,11 @@ import { commitPunch, preparePunch } from "../punch.js";
 import { fetchCalendar } from "../schedule.js";
 import { canRetryPassword } from "../setup.js";
 import { launcherCommand, repoLauncherPath, writeLauncher } from "../gcal/env.js";
-import { kstParts } from "../gcal/plan.js";
 import { createRuntime } from "../runtime.js";
 import { createSlackApi, type SlackApiError } from "../slack/api.js";
 import { authorize, loadSlackClient, refreshToken } from "../slack/oauth.js";
 import { freshSession, toSession } from "../slack/session.js";
-import { cannotEditName, stripTag, syncNameTag } from "../slack/name-tag.js";
+import { cannotEditName, stripTag, syncNameTag, tagPeriod } from "../slack/name-tag.js";
 import { deleteSlackSession, hasSlackSession, readSlackSession, saveSlackSession, SLACK_KEYCHAIN_SERVICE } from "../slack/token-store.js";
 import { dispatch } from "./dispatch.js";
 import { INBOX_PLIST_PATH, inboxAgentState, installInboxAgent, uninstallInboxAgent } from "./launchd.js";
@@ -156,11 +155,11 @@ async function run(): Promise<void> {
   let session = stored;
   const client = await loadSlackClient(SLACK_CLIENT_PATH);
   const state = await loadState(STATE_PATH);
-  // 이름 앞머리는 부가 기능이다 — 실패해도 명령 처리는 계속한다. 한 시간마다, 그리고 날짜가 바뀌면 바로 맞춘다.
+  // 이름 앞머리는 부가 기능이다 — 실패해도 명령 처리는 계속한다. 한 시간마다, 그리고 날짜가 바뀌거나 저녁이 되면 바로 맞춘다.
   let tagDueAt = 0;
   let tagDay = "";
   const reflectNameTag = async () => {
-    const today = kstParts(new Date()).ymd;
+    const today = tagPeriod(new Date());
     if (tagDay === "꺼짐" || (Date.now() < tagDueAt && today === tagDay)) return;
     tagDueAt = Date.now() + NAME_TAG_INTERVAL_MS;
     tagDay = today;
