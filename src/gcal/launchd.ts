@@ -12,7 +12,7 @@ const run = promisify(execFile);
 export const LABEL = "local.jade-mcp.gcal-sync";
 export const PLIST_PATH = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
 
-function escapeXml(s: string): string {
+export function escapeXml(s: string): string {
   return s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
