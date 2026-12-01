@@ -46,6 +46,14 @@ export interface NameTagDeps {
   now(): Date;
   /** month(YYYYMM)의 달력 칸 전부 */
   fetchCalendar(month: string): Promise<CalendarEntry[]>;
+  /** 오늘 근무일(YYYYMMDD)과 퇴근 시각 표시(「18:31」, 없으면 「--:--」 나 빈 문자열) */
+  fetchToday(): Promise<{ workDate: string; clockOut: string }>;
+}
+
+/** 오늘 퇴근이 이미 기록됐는지. Slack 명령뿐 아니라 JADE 웹·앱으로 찍은 퇴근도 여기서 잡힌다. */
+async function clockedOut(deps: NameTagDeps, ymd: string): Promise<boolean> {
+  const today = await deps.fetchToday();
+  return today.workDate === ymd && /^\d{2}:\d{2}$/.test(today.clockOut.trim());
 }
 
 /** 지금 시각을 앞머리가 붙는 구간으로 나눈 값. 이 값이 바뀌면 바로 다시 맞춰야 한다. */
@@ -57,7 +65,9 @@ export function tagPeriod(now: Date): string {
 /** 오늘(KST) 근태에 맞춰 표시 이름을 한 번 맞춘다. 바꿨으면 붙인 앞머리(뗐으면 빈 문자열)를, 안 바꿨으면 undefined 를 돌려준다. */
 export async function syncNameTag(deps: NameTagDeps): Promise<string | undefined> {
   const { ymd, hour } = kstParts(deps.now());
-  const tag = hour >= TAG_END_HOUR ? undefined : dayTag((await deps.fetchCalendar(ymd.slice(0, 6))).find((d) => d.ymd === ymd));
+  let tag = hour >= TAG_END_HOUR ? undefined : dayTag((await deps.fetchCalendar(ymd.slice(0, 6))).find((d) => d.ymd === ymd));
+  // 퇴근한 뒤에는 떼고, 그날은 다시 붙이지 않는다 — 저녁 7시 전에 Mac 을 덮어도 「[재택]」 이 남지 않게 한다.
+  if (tag && (await clockedOut(deps, ymd))) tag = undefined;
   const want = desiredDisplayName(await deps.api.getNames(), tag);
   if (want === undefined) return undefined;
   await deps.api.setDisplayName(want);

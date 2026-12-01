@@ -74,12 +74,16 @@ describe("syncNameTag", () => {
   // 2026-12-01 10:00 KST
   const NOW = new Date("2026-12-01T01:00:00Z");
 
-  function harness(calendar: CalendarEntry[], displayName: string, fail?: Error) {
+  function harness(calendar: CalendarEntry[], displayName: string, fail?: Error, today = { workDate: "20261201", clockOut: "--:--" }) {
     const calls: string[] = [];
     return {
       calls,
       deps: {
         now: () => NOW,
+        fetchToday: async () => {
+          calls.push("today");
+          return today;
+        },
         fetchCalendar: async (month: string) => {
           calls.push(`calendar ${month}`);
           return calendar;
@@ -100,7 +104,7 @@ describe("syncNameTag", () => {
   it("오늘(KST) 칸만 보고 이름에 앞머리를 붙인다", async () => {
     const h = harness([day(undefined, [], "20261130"), day("재택근무제", [], "20261201"), day(undefined, [], "20261202")], "민정");
     expect(await syncNameTag(h.deps)).toBe("재택");
-    expect(h.calls).toEqual(["calendar 202612", 'set "[재택] 민정"']);
+    expect(h.calls).toEqual(["calendar 202612", "today", 'set "[재택] 민정"']);
   });
 
   it("어제 붙인 앞머리는 오늘 근태가 없으면 뗀다", async () => {
@@ -112,7 +116,7 @@ describe("syncNameTag", () => {
   it("바꿀 것이 없거나 달력에 오늘 칸이 없으면 쓰지 않는다", async () => {
     const same = harness([day("재택근무제")], "[재택] 민정");
     expect(await syncNameTag(same.deps)).toBeUndefined();
-    expect(same.calls).toEqual(["calendar 202612"]);
+    expect(same.calls).toEqual(["calendar 202612", "today"]);
     const empty = harness([], "민정");
     expect(await syncNameTag(empty.deps)).toBeUndefined();
   });
@@ -129,6 +133,28 @@ describe("syncNameTag", () => {
     expect(after.h.calls.at(-1)).toBe('set "민정"');
     const late = at("2026-12-01T13:00:00Z", "민정"); // 22:00 KST
     expect(await late.run()).toBeUndefined();
+  });
+
+  it("퇴근이 기록된 뒤에는 재택일 낮이어도 떼고 다시 붙이지 않는다", async () => {
+    const out = { workDate: "20261201", clockOut: "17:20" };
+    const tagged = harness([day("재택근무제")], "[재택] 민정", undefined, out);
+    expect(await syncNameTag(tagged.deps)).toBe("");
+    expect(tagged.calls.at(-1)).toBe('set "민정"');
+    const plain = harness([day("재택근무제")], "민정", undefined, out);
+    expect(await syncNameTag(plain.deps)).toBeUndefined();
+  });
+
+  it("퇴근 시각이 비었거나 다른 근무일의 기록이면 퇴근으로 보지 않는다", async () => {
+    for (const today of [{ workDate: "20261201", clockOut: "" }, { workDate: "20261201", clockOut: "--:--" }, { workDate: "20261130", clockOut: "18:30" }]) {
+      const h = harness([day("재택근무제")], "민정", undefined, today);
+      expect(await syncNameTag(h.deps), JSON.stringify(today)).toBe("재택");
+    }
+  });
+
+  it("재택일이 아니면 퇴근 여부를 조회하지 않는다", async () => {
+    const h = harness([day()], "민정");
+    await syncNameTag(h.deps);
+    expect(h.calls).toEqual(["calendar 202612"]);
   });
 
   it("구간 값은 날짜가 바뀌거나 저녁 7시가 되면 달라진다", () => {

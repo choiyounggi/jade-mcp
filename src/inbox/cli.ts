@@ -168,6 +168,7 @@ async function run(): Promise<void> {
         api: createSlackApi(session.accessToken),
         now: () => new Date(),
         fetchCalendar: (month) => jade((c) => fetchCalendar(c, month)),
+        fetchToday: () => jade(async (c) => toTodayStatus(await fetchMainInfo(c))),
       });
       if (changed !== undefined) log(`이름 앞머리 ${changed || "해제"}`);
     } catch (e) {
@@ -192,12 +193,16 @@ async function run(): Promise<void> {
           selfUserId: settings.selfUserId,
           selfDm: settings.selfDm,
           now: () => new Date(),
-          run: (cmd) =>
-            dispatch(cmd, {
+          run: async (cmd) => {
+            const reply = await dispatch(cmd, {
               fetchToday: () => jade(async (c) => toTodayStatus(await fetchMainInfo(c))),
               preparePunch: (kind) => jade((c) => preparePunch(c, kind)),
               commitPunch: (plan) => jade((c) => commitPunch(c, plan)),
-            }),
+            });
+            // 퇴근을 기록했으면 이번 폴링 끝에 이름 앞머리를 바로 다시 맞춘다(뗀다).
+            if (cmd.kind === "clock_out" && reply.ok) tagDueAt = 0;
+            return reply;
+          },
           save: (s) => saveState(STATE_PATH, s),
           log,
         });
