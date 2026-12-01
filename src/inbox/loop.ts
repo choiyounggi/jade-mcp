@@ -63,3 +63,30 @@ export async function pollOnce(deps: PollDeps): Promise<void> {
     await deps.save(state);
   }
 }
+
+const INTERRUPTED = "중단됨 — 처리 도중 데몬이 멈췄습니다. 기록 여부는 `오늘` 로 확인하고, 필요하면 다시 입력해 주세요.";
+const LOOKBACK_SEC = 24 * 60 * 60;
+/** 이보다 최근에 선점된 명령은 같은 계정의 다른 Mac 이 지금 실행 중일 수 있어 건드리지 않는다. */
+const IN_FLIGHT_SEC = 120;
+
+/**
+ * 데몬이 시작할 때 부른다. ⏳ 만 달리고 결과가 없는 내 명령을 ❌ 로 닫는다 — 다시 실행하지는 않는다.
+ * 근태 기록을 사람 모르게 두 번 보내지 않기 위해서다. 닫은 건수를 돌려준다.
+ */
+export async function closeInterrupted(deps: Pick<PollDeps, "api" | "selfUserId" | "selfDm" | "now" | "log">): Promise<number> {
+  const { api, selfDm: channel, selfUserId } = deps;
+  const nowSec = deps.now().getTime() / 1000;
+  const mine = (m: { reactions?: { name: string; users: string[] }[] }, name: string) =>
+    (m.reactions ?? []).some((r) => r.name === name && r.users.includes(selfUserId));
+  let closed = 0;
+  for (const m of await api.history(channel, (nowSec - LOOKBACK_SEC).toFixed(6), 50)) {
+    if (m.user !== selfUserId || !mine(m, REACTION.claimed) || mine(m, REACTION.done) || mine(m, REACTION.failed)) continue;
+    if (nowSec - Number(m.ts) < IN_FLIGHT_SEC) continue;
+    await api.postMessage(channel, INTERRUPTED, m.ts);
+    await api.removeReaction(channel, m.ts, REACTION.claimed);
+    await api.addReaction(channel, m.ts, REACTION.failed);
+    deps.log(`중단 정리 ${channel} ${m.ts}`);
+    closed++;
+  }
+  return closed;
+}

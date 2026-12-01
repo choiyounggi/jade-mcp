@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pollOnce, REACTION, type PollDeps } from "../src/inbox/loop.js";
+import { closeInterrupted, pollOnce, REACTION, type PollDeps } from "../src/inbox/loop.js";
 import type { Reply } from "../src/inbox/dispatch.js";
 import { emptyState, PROCESSED_LIMIT, type InboxState } from "../src/inbox/state.js";
 import type { InboxMessage } from "../src/inbox/verify.js";
@@ -193,5 +193,41 @@ describe("pollOnce", () => {
     expect(after).toHaveLength(PROCESSED_LIMIT);
     expect(after[0]).toBe("D1:1");
     expect(after.at(-1)).toBe(`D1:${m.ts}`);
+  });
+});
+
+describe("closeInterrupted", () => {
+  const by = (name: string, users = ["U1"]) => ({ name, users });
+
+  it("⏳ 만 남은 내 명령을 다시 실행하지 않고 ❌ 로 닫는다", async () => {
+    const stuck = msg(-300, { text: "퇴근", reactions: [by(REACTION.claimed)] });
+    const h = harness({ messages: [stuck] });
+    expect(await closeInterrupted(h.deps)).toBe(1);
+    expect(h.runs).toEqual([]);
+    expect(h.calls[0]).toBe(`history D1 ${(NOW_SEC - 86400).toFixed(6)} 50`);
+    expect(h.calls[1]).toContain(`post ${stuck.ts} 중단됨`);
+    expect(h.calls.slice(2)).toEqual([`react- ${stuck.ts} ${REACTION.claimed}`, `react+ ${stuck.ts} ${REACTION.failed}`]);
+    expect(h.logs).toEqual([`중단 정리 D1 ${stuck.ts}`]);
+  });
+
+  it("결과가 이미 달렸거나, 남이 단 ⏳ 이거나, 리액션이 없는 메시지는 건드리지 않는다", async () => {
+    const h = harness({
+      messages: [
+        msg(-300, { reactions: [by(REACTION.claimed), by(REACTION.done)] }),
+        msg(-310, { reactions: [by(REACTION.claimed), by(REACTION.failed)] }),
+        msg(-320, { reactions: [by(REACTION.claimed, ["U2"])] }),
+        msg(-330, { user: "U2", reactions: [by(REACTION.claimed)] }),
+        msg(-340),
+      ],
+    });
+    expect(await closeInterrupted(h.deps)).toBe(0);
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it("방금 선점된 명령은 다른 Mac 이 실행 중일 수 있어 2분이 지나야 닫는다", async () => {
+    const recent = harness({ messages: [msg(-119, { reactions: [by(REACTION.claimed)] })] });
+    expect(await closeInterrupted(recent.deps)).toBe(0);
+    const old = harness({ messages: [msg(-121, { reactions: [by(REACTION.claimed)] })] });
+    expect(await closeInterrupted(old.deps)).toBe(1);
   });
 });

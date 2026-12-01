@@ -41,6 +41,10 @@ function toMessage(channel: string, raw: Body): InboxMessage | undefined {
   const user = str(raw.user);
   const botId = str(raw.bot_id);
   const subtype = str(raw.subtype);
+  const reactions = (Array.isArray(raw.reactions) ? (raw.reactions as Body[]) : []).flatMap((r) => {
+    const name = str(r.name);
+    return name ? [{ name, users: Array.isArray(r.users) ? r.users.filter((u): u is string => typeof u === "string") : [] }] : [];
+  });
   return {
     channel,
     ts,
@@ -49,6 +53,7 @@ function toMessage(channel: string, raw: Body): InboxMessage | undefined {
     ...(user ? { user } : {}),
     ...(botId ? { botId } : {}),
     ...(subtype ? { subtype } : {}),
+    ...(reactions.length > 0 ? { reactions } : {}),
   };
 }
 

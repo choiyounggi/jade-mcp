@@ -1,10 +1,13 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmod, copyFile, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CONFIG_PATH, keychainItemState, loadConfig, readKeychainPassword } from "../config.js";
 import { runDoctor } from "../doctor.js";
 import { fetchMainInfo, toTodayStatus } from "../features.js";
+import { commitPunch, preparePunch } from "../punch.js";
+import { canRetryPassword } from "../setup.js";
 import { launcherCommand, repoLauncherPath, writeLauncher } from "../gcal/env.js";
 import { createRuntime } from "../runtime.js";
 import { createSlackApi } from "../slack/api.js";
@@ -13,7 +16,8 @@ import { freshSession, toSession } from "../slack/session.js";
 import { deleteSlackSession, hasSlackSession, readSlackSession, saveSlackSession, SLACK_KEYCHAIN_SERVICE } from "../slack/token-store.js";
 import { dispatch } from "./dispatch.js";
 import { INBOX_PLIST_PATH, inboxAgentState, installInboxAgent, uninstallInboxAgent } from "./launchd.js";
-import { pollOnce } from "./loop.js";
+import { LoginGate } from "./login-gate.js";
+import { closeInterrupted, pollOnce } from "./loop.js";
 import { runLoop } from "./runner.js";
 import { loadState, saveState } from "./state.js";
 
@@ -133,11 +137,25 @@ async function run(): Promise<void> {
       throw new Error("inbox 데몬은 계정 설정 페이지를 열지 않습니다");
     },
   });
+  const gate = new LoginGate(canRetryPassword);
+  // 비밀번호 자체가 아니라 지문만 비교한다 — 사용자가 비밀번호를 다시 저장하면 지문이 달라져 차단이 풀린다.
+  const fingerprint = async () => {
+    try {
+      const config = await loadConfig();
+      return createHash("sha256").update(await readKeychainPassword(config.keychainService, config.userId)).digest("hex");
+    } catch {
+      return "";
+    }
+  };
+  const jade = async <T>(fn: (client: Awaited<ReturnType<typeof runtime.getClient>>) => Promise<T>) =>
+    gate.run(await fingerprint(), async () => fn(await runtime.getClient()));
   let session = stored;
   const client = await loadSlackClient(SLACK_CLIENT_PATH);
   const state = await loadState(STATE_PATH);
   try {
     log(`시작 ${settings.selfDm}`);
+    // 정리에 실패해도 데몬은 뜬다 — 토큰 문제라면 첫 폴링이 같은 오류로 멈춘다.
+    await closeInterrupted({ api: createSlackApi(session.accessToken), selfUserId: settings.selfUserId, selfDm: settings.selfDm, now: () => new Date(), log }).catch(() => {});
     const stopped = await runLoop({
       log,
       poll: async () => {
@@ -148,7 +166,12 @@ async function run(): Promise<void> {
           selfUserId: settings.selfUserId,
           selfDm: settings.selfDm,
           now: () => new Date(),
-          run: (cmd) => dispatch(cmd, { fetchToday: async () => toTodayStatus(await fetchMainInfo(await runtime.getClient())) }),
+          run: (cmd) =>
+            dispatch(cmd, {
+              fetchToday: () => jade(async (c) => toTodayStatus(await fetchMainInfo(c))),
+              preparePunch: (kind) => jade((c) => preparePunch(c, kind)),
+              commitPunch: (plan) => jade((c) => commitPunch(c, plan)),
+            }),
           save: (s) => saveState(STATE_PATH, s),
           log,
         });

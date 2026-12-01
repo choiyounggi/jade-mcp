@@ -52,6 +52,15 @@ describe("createSlackApi", () => {
     ]);
   });
 
+  it("리액션은 이름과 단 사람만 옮긴다", async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      json({ ok: true, messages: [{ user: "U1", text: "퇴근", ts: "2.0", reactions: [{ name: "x", users: ["U1", 5], count: 2 }, { users: ["U1"] }] }] }),
+    );
+    expect(await createSlackApi(TOKEN, fetchImpl).history("D1", "0", 20)).toEqual([
+      { channel: "D1", ts: "2.0", text: "퇴근", user: "U1", reactions: [{ name: "x", users: ["U1"] }] },
+    ]);
+  });
+
   it("messages 가 없는 응답은 빈 목록이다", async () => {
     const { fetchImpl } = fakeFetch(() => json({ ok: true }));
     expect(await createSlackApi(TOKEN, fetchImpl).history("D1", "0", 20)).toEqual([]);

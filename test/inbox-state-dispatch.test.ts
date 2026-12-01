@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LoginError } from "../src/client.js";
 import type { TodayStatus } from "../src/features.js";
-import { dispatch, formatToday } from "../src/inbox/dispatch.js";
+import { dispatch, formatToday, type DispatchDeps } from "../src/inbox/dispatch.js";
+import { LoginBlockedError } from "../src/inbox/login-gate.js";
+import { PunchBlockedError, type PunchPlan } from "../src/punch.js";
 import { buildInboxPlist, INBOX_LABEL } from "../src/inbox/launchd.js";
 import { emptyState, loadState, saveState } from "../src/inbox/state.js";
 import { NeedsOnboardingError, UnsafeRuntimeError } from "../src/runtime.js";
@@ -62,9 +64,25 @@ describe("inbox state", () => {
 
 const TODAY: TodayStatus = { workDate: "20261201", clockIn: "09:15", clockOut: "", workTime: "--:--", canRecord: true };
 
+const PLAN = { kind: "in", workDate: "20261201", notices: [] } as unknown as PunchPlan;
+
+/** 쓰지 않는 의존성이 불리면 테스트가 실패한다. */
+function deps(over: Partial<DispatchDeps> = {}): DispatchDeps & { calls: string[] } {
+  const calls: string[] = [];
+  const unexpected = (name: string) => async () => {
+    throw new Error(`불리면 안 되는 호출: ${name}`);
+  };
+  const wrap = <K extends keyof DispatchDeps>(name: K): DispatchDeps[K] =>
+    (async (...args: unknown[]) => {
+      calls.push(`${name} ${args.map((a) => (typeof a === "string" ? a : "plan")).join(" ")}`.trim());
+      return ((over[name] ?? unexpected(name)) as (...a: unknown[]) => Promise<unknown>)(...args);
+    }) as DispatchDeps[K];
+  return { calls, fetchToday: wrap("fetchToday"), preparePunch: wrap("preparePunch"), commitPunch: wrap("commitPunch") };
+}
+
 describe("dispatch", () => {
   it("오늘 근태를 요약한다 — 비어 있는 시각은 - 로 쓴다", async () => {
-    const reply = await dispatch({ kind: "today" }, { fetchToday: async () => TODAY });
+    const reply = await dispatch({ kind: "today" }, deps({ fetchToday: async () => TODAY }));
     expect(reply).toEqual({ ok: true, text: "근무일 2026-12-01\n출근 09:15 · 퇴근 -\n근무시간 --:--" });
   });
 
@@ -75,7 +93,7 @@ describe("dispatch", () => {
 
   it("계정 미설정·로그인 실패·낡은 Node 는 각자의 안내 문구로 답한다", async () => {
     const fail = (e: Error) =>
-      dispatch({ kind: "today" }, { fetchToday: async () => Promise.reject(e) });
+      dispatch({ kind: "today" }, deps({ fetchToday: async () => Promise.reject(e) }));
     expect(await fail(new NeedsOnboardingError("계정 설정 파일이 없다"))).toMatchObject({ ok: false, text: expect.stringContaining("계정 설정이 필요합니다") });
     expect(await fail(new LoginError("x"))).toMatchObject({ ok: false, text: expect.stringContaining("로그인에 실패했습니다") });
     expect(await fail(new UnsafeRuntimeError("x"))).toMatchObject({ ok: false, text: expect.stringContaining("Node") });
@@ -84,10 +102,66 @@ describe("dispatch", () => {
   it("예외 원문은 답글에 옮기지 않는다", async () => {
     const secret = "JSESSIONID=abc123 https://jade.example/internal";
     for (const e of [new Error(secret), new LoginError(secret), new NeedsOnboardingError(secret)]) {
-      const reply = await dispatch({ kind: "today" }, { fetchToday: async () => Promise.reject(e) });
+      const reply = await dispatch({ kind: "today" }, deps({ fetchToday: async () => Promise.reject(e) }));
       expect(reply.ok).toBe(false);
       expect(reply.text).not.toContain("JSESSIONID");
       expect(reply.text).not.toContain("jade.example");
+    }
+  });
+});
+
+describe("dispatch 출퇴근", () => {
+  const saved = { recordedAt: "2026.12.01 18:31", message: "저장되었습니다" };
+
+  it("출근은 in, 퇴근은 out 으로 검증한 뒤 바로 저장하고 기록 시각을 답한다", async () => {
+    const d = deps({ preparePunch: async () => PLAN, commitPunch: async () => saved });
+    expect(await dispatch({ kind: "clock_out" }, d)).toEqual({ ok: true, text: "퇴근 기록 완료 — 2026.12.01 18:31\n저장되었습니다" });
+    expect(d.calls).toEqual(["preparePunch out", "commitPunch plan"]);
+
+    const d2 = deps({ preparePunch: async () => PLAN, commitPunch: async () => saved });
+    expect((await dispatch({ kind: "clock_in" }, d2)).text).toContain("출근 기록 완료");
+    expect(d2.calls[0]).toBe("preparePunch in");
+  });
+
+  it("검증에서 막히면 사유를 답하고 저장하지 않는다", async () => {
+    const d = deps({ preparePunch: async () => Promise.reject(new PunchBlockedError("허용된 IP 에서 접속하지 않아 출퇴근을 기록할 수 없다")) });
+    const reply = await dispatch({ kind: "clock_in" }, d);
+    expect(reply).toEqual({ ok: false, text: "출근을 기록하지 않았습니다. 허용된 IP 에서 접속하지 않아 출퇴근을 기록할 수 없다" });
+    expect(d.calls).toEqual(["preparePunch in"]);
+  });
+
+  it("JADE 가 확인을 요구하는 안내가 있으면 저장하지 않고 안내를 보여 준다", async () => {
+    const d = deps({ preparePunch: async () => ({ ...PLAN, notices: ["근무계획 시간 전입니다. 저장하시겠습니까?"] }) });
+    const reply = await dispatch({ kind: "clock_out" }, d);
+    expect(reply.ok).toBe(false);
+    expect(reply.text).toContain("퇴근을 기록하지 않았습니다");
+    expect(reply.text).toContain("- 근무계획 시간 전입니다. 저장하시겠습니까?");
+    expect(d.calls).toEqual(["preparePunch out"]);
+  });
+
+  it("저장 직전 재검증에서 막히면 기록 안 됨, 그 밖의 저장 실패는 기록 여부 미확인으로 답한다", async () => {
+    const blocked = deps({ preparePunch: async () => PLAN, commitPunch: async () => Promise.reject(new PunchBlockedError("출근 기록을 먼저 해야 한다")) });
+    expect(await dispatch({ kind: "clock_out" }, blocked)).toEqual({ ok: false, text: "퇴근을 기록하지 않았습니다. 출근 기록을 먼저 해야 한다" });
+
+    const unknown = deps({ preparePunch: async () => PLAN, commitPunch: async () => Promise.reject(new TypeError("fetch failed https://jade.example")) });
+    const reply = await dispatch({ kind: "clock_out" }, unknown);
+    expect(reply.ok).toBe(false);
+    expect(reply.text).toContain("기록 여부를 확인하지 못했습니다");
+    expect(reply.text).not.toContain("jade.example");
+  });
+
+  it("검증 단계의 로그인·계정·차단 오류는 기록하지 않았다고 밝히고 원문을 옮기지 않는다", async () => {
+    for (const [e, want] of [
+      [new LoginError("JSESSIONID=abc"), "로그인에 실패했습니다"],
+      [new NeedsOnboardingError("x"), "계정 설정이 필요합니다"],
+      [new LoginBlockedError(), "더 시도하지 않습니다"],
+      [new Error("JSESSIONID=abc"), "요청에 실패했습니다"],
+    ] as const) {
+      const reply = await dispatch({ kind: "clock_in" }, deps({ preparePunch: async () => Promise.reject(e) }));
+      expect(reply.ok).toBe(false);
+      expect(reply.text).toContain("출근을 기록하지 않았습니다");
+      expect(reply.text).toContain(want);
+      expect(reply.text).not.toContain("JSESSIONID");
     }
   });
 });

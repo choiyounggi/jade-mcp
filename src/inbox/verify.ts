@@ -7,6 +7,8 @@ export interface InboxMessage {
   botId?: string;
   subtype?: string;
   text: string;
+  /** 메시지에 달린 리액션과 단 사람들. history 가 줄 때만 있다. */
+  reactions?: { name: string; users: string[] }[];
 }
 
 export interface VerifyContext {

@@ -6,10 +6,12 @@ describe("parse", () => {
   it("전체가 일치하는 명령만 읽는다", () => {
     expect(parse("오늘")).toEqual({ kind: "today" });
     expect(parse("  오늘\n")).toEqual({ kind: "today" });
+    expect(parse("출근")).toEqual({ kind: "clock_in" });
+    expect(parse(" 퇴근 ")).toEqual({ kind: "clock_out" });
   });
 
   it("부분 일치·변형·빈 입력은 명령이 아니다", () => {
-    for (const text of ["오늘 회의 있음", "오늘?", "오 늘", "today", "", "   "]) {
+    for (const text of ["오늘 회의 있음", "오늘?", "오 늘", "today", "", "   ", "퇴근하고 싶다", "출근!", "출근 퇴근", "출근\n퇴근", "칼퇴근"]) {
       expect(parse(text), text).toBeNull();
     }
   });
