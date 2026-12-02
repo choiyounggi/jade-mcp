@@ -1,8 +1,24 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { kstParts } from "../gcal/plan.js";
 import { SlackApiError } from "../slack/api.js";
 import { SlackAuthError } from "../slack/oauth.js";
 
 export const POLL_INTERVAL_MS = 30_000;
+/**
+ * 서버가 없어 Slack 이 새 메시지를 알려 주지 못한다 — 확인 간격이 곧 응답 지연이다. 출퇴근을 찍는 시간대(KST)에만
+ * 촘촘히 확인하고 나머지는 느슨하게 둬, 하루 호출 수와 절전 방해를 줄인다.
+ */
+export const FAST_POLL_INTERVAL_MS = 3_000;
+const FAST_WINDOWS = [
+  { from: 8 * 60 + 50, to: 10 * 60 + 10 },
+  { from: 18 * 60, to: 19 * 60 + 10 },
+];
+
+export function pollIntervalMs(now: Date): number {
+  const { hour, minute } = kstParts(now);
+  const at = hour * 60 + minute;
+  return FAST_WINDOWS.some((w) => at >= w.from && at < w.to) ? FAST_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+}
 export const MAX_DELAY_MS = 5 * 60_000;
 
 /** 다시 시도해도 풀리지 않는 Slack 오류. 사용자가 다시 로그인해야 한다. */
@@ -22,9 +38,12 @@ export function classify(e: unknown): Outcome {
   return { kind: "retry" };
 }
 
-/** 연속 실패 횟수에 따라 간격을 2배씩 늘린다(최대 5분). Slack 이 Retry-After 를 줬으면 그보다 짧게 잡지 않는다. */
-export function nextDelayMs(failures: number, retryAfterSec?: number): number {
-  if (failures <= 0) return POLL_INTERVAL_MS;
+/**
+ * 성공하면 intervalMs 뒤에 다시 확인한다. 실패가 이어지면 시간대와 무관하게 1분부터 2배씩 늘린다(최대 5분) —
+ * 촘촘한 시간대의 장애에 Slack 을 몰아치지 않는다. Slack 이 Retry-After 를 줬으면 그보다 짧게 잡지 않는다.
+ */
+export function nextDelayMs(failures: number, retryAfterSec?: number, intervalMs = POLL_INTERVAL_MS): number {
+  if (failures <= 0) return intervalMs;
   const backoff = Math.min(POLL_INTERVAL_MS * 2 ** Math.min(failures, 10), MAX_DELAY_MS);
   return Math.max(backoff, (retryAfterSec ?? 0) * 1000);
 }
@@ -33,6 +52,7 @@ export interface RunnerDeps {
   poll(): Promise<void>;
   log(line: string): void;
   wait?: (ms: number) => Promise<unknown>;
+  now?: () => Date;
   /** 테스트가 반복을 끝내는 자리. 기본은 계속 돈다. */
   keepGoing?: () => boolean;
 }
@@ -52,7 +72,7 @@ export async function runLoop(deps: RunnerDeps): Promise<Extract<Outcome, { kind
     }
     if (outcome.kind === "stop") return outcome;
     failures = outcome.kind === "ok" ? 0 : failures + 1;
-    await wait(nextDelayMs(failures, outcome.kind === "retry" ? outcome.retryAfterSec : undefined));
+    await wait(nextDelayMs(failures, outcome.kind === "retry" ? outcome.retryAfterSec : undefined, pollIntervalMs(deps.now?.() ?? new Date())));
   }
   return undefined;
 }

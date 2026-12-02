@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classify, MAX_DELAY_MS, nextDelayMs, POLL_INTERVAL_MS, runLoop } from "../src/inbox/runner.js";
+import { classify, FAST_POLL_INTERVAL_MS, MAX_DELAY_MS, nextDelayMs, POLL_INTERVAL_MS, pollIntervalMs, runLoop } from "../src/inbox/runner.js";
 import { SlackApiError } from "../src/slack/api.js";
 
 describe("classify", () => {
@@ -34,8 +34,26 @@ describe("nextDelayMs", () => {
   });
 });
 
+describe("pollIntervalMs", () => {
+  const kst = (hm: string) => new Date(`2026-12-02T${hm}:00+09:00`);
+
+  it("출근 시간대 08:50~10:10 과 퇴근 시간대 18:00~19:10 에는 3초다", () => {
+    for (const hm of ["08:50", "09:30", "10:09", "18:00", "18:45", "19:09"]) expect(pollIntervalMs(kst(hm)), hm).toBe(FAST_POLL_INTERVAL_MS);
+  });
+
+  it("그 밖의 시간과 구간이 끝나는 분부터는 30초다", () => {
+    for (const hm of ["00:00", "08:49", "10:10", "12:30", "17:59", "19:10", "23:59"]) expect(pollIntervalMs(kst(hm)), hm).toBe(POLL_INTERVAL_MS);
+  });
+
+  it("Mac 의 시간대가 아니라 한국 시각으로 판단한다", () => {
+    expect(pollIntervalMs(new Date("2026-12-02T00:00:00Z"))).toBe(FAST_POLL_INTERVAL_MS); // 09:00 KST
+    expect(pollIntervalMs(new Date("2026-12-02T09:00:00Z"))).toBe(FAST_POLL_INTERVAL_MS); // 18:00 KST
+    expect(pollIntervalMs(new Date("2026-12-02T03:00:00Z"))).toBe(POLL_INTERVAL_MS); // 12:00 KST
+  });
+});
+
 describe("runLoop", () => {
-  function harness(results: (Error | undefined)[]) {
+  function harness(results: (Error | undefined)[], now = new Date("2026-12-02T12:00:00+09:00")) {
     const waits: number[] = [];
     const logs: string[] = [];
     let i = 0;
@@ -52,6 +70,7 @@ describe("runLoop", () => {
           waits.push(ms);
         },
         keepGoing: () => i < results.length,
+        now: () => now,
       },
     };
   }
@@ -61,6 +80,12 @@ describe("runLoop", () => {
     expect(await runLoop(h.deps)).toBeUndefined();
     expect(h.waits).toEqual([30_000, 60_000, 200_000, 30_000]);
     expect(h.logs).toEqual(["폴링 실패 TypeError", "폴링 실패 ratelimited"]);
+  });
+
+  it("출퇴근 시간대에는 3초 간격으로 확인하되, 실패 뒤 백오프는 시간대와 무관하게 길다", async () => {
+    const h = harness([undefined, undefined, new TypeError("fetch failed"), undefined], new Date("2026-12-02T09:00:00+09:00"));
+    await runLoop(h.deps);
+    expect(h.waits).toEqual([3_000, 3_000, 60_000, 3_000]);
   });
 
   it("토큰이 취소되면 기다리지 않고 멈춘다", async () => {
